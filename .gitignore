@@ -1,0 +1,35 @@
+# Secrets / local runtime
+data/
+ssl/
+*.pem
+*.key
+*.ini
+options.json
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Build artifacts
+*.tar
+*.tar.gz
+dist/
+build/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Env
+.env
+.env.*
+!.env.example
+
+# Claude / local agent state
+.claude/

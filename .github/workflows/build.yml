@@ -1,0 +1,79 @@
+name: Build & publish add-on image
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Image tag to publish (without leading v, e.g. 0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: Build linux/arm64 → ghcr
+    runs-on: ubuntu-latest
+    env:
+      REGISTRY: ghcr.io
+      IMAGE_BASE: ghcr.io/${{ github.repository_owner }}/certbot-hostinger-aarch64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Publishing version: ${VERSION}"
+
+      - name: Verify config.yaml version matches tag
+        if: github.event_name == 'push'
+        run: |
+          CFG_VER=$(grep -E '^version:' certbot-hostinger/config.yaml | awk '{print $2}' | tr -d '"')
+          TAG_VER="${{ steps.version.outputs.version }}"
+          if [ "${CFG_VER}" != "${TAG_VER}" ]; then
+            echo "::error::config.yaml version (${CFG_VER}) != git tag (${TAG_VER})"
+            exit 1
+          fi
+          echo "Version check passed: ${CFG_VER}"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: certbot-hostinger
+          file: certbot-hostinger/Dockerfile
+          platforms: linux/arm64
+          push: true
+          build-args: |
+            BUILD_FROM=ghcr.io/home-assistant/aarch64-base:latest
+          tags: |
+            ${{ env.IMAGE_BASE }}:${{ steps.version.outputs.version }}
+            ${{ env.IMAGE_BASE }}:latest
+          provenance: false
+          sbom: false

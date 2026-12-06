@@ -1,0 +1,26 @@
+name: Certbot Hostinger DNS-01
+version: "0.1.0"
+slug: certbot_hostinger
+description: Let's Encrypt via Hostinger DNS-01 for HAOS
+arch:
+  - aarch64
+url: https://github.com/x-gate-llc/certbot-hostinger
+image: ghcr.io/x-gate-llc/certbot-hostinger-{arch}
+startup: services
+boot: auto
+init: false
+map:
+  - ssl:rw
+options:
+  token: ""
+  email: ""
+  domains: []
+  renew_interval_hours: 24
+  staging: false
+schema:
+  token: password
+  email: email
+  domains:
+    - str
+  renew_interval_hours: int(1,168)
+  staging: bool

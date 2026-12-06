@@ -1,0 +1,83 @@
+#!/usr/bin/with-contenv bashio
+# shellcheck shell=bash
+set -euo pipefail
+
+CRED_FILE="/data/hostinger.ini"
+LE_DIR="/etc/letsencrypt"
+SSL_DIR="/ssl"
+
+TOKEN="$(bashio::config 'token')"
+EMAIL="$(bashio::config 'email')"
+RENEW_H="$(bashio::config 'renew_interval_hours')"
+STAGING="$(bashio::config 'staging')"
+
+if bashio::var.is_empty "${TOKEN}"; then
+    bashio::exit.nok "Option 'token' is empty — set your Hostinger API token in the add-on configuration."
+fi
+if bashio::var.is_empty "${EMAIL}"; then
+    bashio::exit.nok "Option 'email' is empty — set the registration email for Let's Encrypt."
+fi
+
+mapfile -t DOMAINS < <(bashio::config 'domains')
+if [ "${#DOMAINS[@]}" -eq 0 ]; then
+    bashio::exit.nok "Option 'domains' is empty — add at least one domain."
+fi
+PRIMARY="${DOMAINS[0]}"
+
+DOMAIN_ARGS=()
+for d in "${DOMAINS[@]}"; do
+    DOMAIN_ARGS+=(-d "${d}")
+done
+
+STAGING_ARG=()
+if bashio::var.true "${STAGING}"; then
+    bashio::log.warning "Using Let's Encrypt STAGING environment — certificates will NOT be trusted."
+    STAGING_ARG+=(--staging)
+fi
+
+umask 077
+cat > "${CRED_FILE}" <<EOF
+dns_hostinger_api_token = ${TOKEN}
+EOF
+chmod 600 "${CRED_FILE}"
+
+copy_certs() {
+    local live="${LE_DIR}/live/${PRIMARY}"
+    if [ ! -f "${live}/fullchain.pem" ] || [ ! -f "${live}/privkey.pem" ]; then
+        bashio::log.error "Certificate files not found at ${live}"
+        return 1
+    fi
+    install -m 0644 "${live}/fullchain.pem" "${SSL_DIR}/fullchain.pem"
+    install -m 0600 "${live}/privkey.pem"   "${SSL_DIR}/privkey.pem"
+    bashio::log.info "Certificates copied to ${SSL_DIR}/"
+}
+
+if [ ! -d "${LE_DIR}/live/${PRIMARY}" ]; then
+    bashio::log.info "Issuing certificate for ${PRIMARY} (SAN: ${DOMAINS[*]})"
+    certbot certonly \
+        --non-interactive \
+        --agree-tos \
+        --authenticator dns-hostinger \
+        --dns-hostinger-credentials "${CRED_FILE}" \
+        --dns-hostinger-propagation-seconds 60 \
+        -m "${EMAIL}" \
+        "${STAGING_ARG[@]}" \
+        "${DOMAIN_ARGS[@]}"
+    copy_certs
+else
+    bashio::log.info "Existing certificate found for ${PRIMARY}; skipping initial issuance."
+    copy_certs || true
+fi
+
+SLEEP_SECONDS=$(( RENEW_H * 3600 ))
+bashio::log.info "Entering renew loop (every ${RENEW_H}h)."
+
+while true; do
+    sleep "${SLEEP_SECONDS}"
+    bashio::log.info "Running certbot renew..."
+    if certbot renew --non-interactive "${STAGING_ARG[@]}"; then
+        copy_certs || bashio::log.warning "Cert copy failed after renew."
+    else
+        bashio::log.warning "certbot renew returned non-zero; will retry next cycle."
+    fi
+done
